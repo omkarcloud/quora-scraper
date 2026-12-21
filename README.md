@@ -66,7 +66,6 @@ curl "http://localhost:8000/questions/answers?question=What-is-it-like-to-work-a
 {
   "per_page": 20,
   "current_page": 1,
-  "next": "http://localhost:8000/questions/answers?question=What-is-it-like-to-work-at-SpaceX&page=2",
   "question": { "id": 414400, "title": "What is it like to work at SpaceX?", "answers": 17 },
   "results": [
     {
@@ -74,7 +73,7 @@ curl "http://localhost:8000/questions/answers?question=What-is-it-like-to-work-a
       "link": "https://www.quora.com/What-is-it-like-to-work-at-SpaceX/answer/Josh-Boehm",
       "text": "SpaceX has become quite a large organization over the last few years, yet it still maintains a startup mentality and feel to it...",
       "created_at": "2015-09-30T15:31:46Z",
-      "stats": { "upvotes": 2220, "views": 212402, "shares": 17, "comments": 45 },
+      "stats": { "upvotes": 2221, "views": 213132, "shares": 18, "comments": 45 },
       "author": {
         "name": "Josh Boehm",
         "credential": "former Head of Software Quality Assurance at SpaceX (2012-2015)"
@@ -85,11 +84,11 @@ curl "http://localhost:8000/questions/answers?question=What-is-it-like-to-work-a
 }
 ```
 
-All 20 endpoints are now live at `http://localhost:8000`.
+All 21 endpoints are now live at `http://localhost:8000`.
 
 ## 📚 Endpoints
 
-20 endpoints cover everything you need.
+21 endpoints cover everything you need.
 
 | Endpoint | Path | Returns |
 |---|---|---|
@@ -100,6 +99,7 @@ All 20 endpoints are now live at `http://localhost:8000`.
 | Question Followers · User Followers | `/questions/followers` · `/users/followers` | Followers with name, credential, follower count and profile link |
 | Answer Upvoters | `/answers/upvoters` | Everyone who upvoted an answer, with credential and follower count |
 | User Details | `/users/details` | Credentials, bio, follower and content counts, expertise and Spaces |
+| Search Users | `/users/search` | Profiles matching a person's exact name, 10 full profiles per page |
 | User Answers | `/users/answers` | A writer's answers, newest or most viewed first, in full |
 | User Posts | `/users/posts` | A writer's posts with full text, counts and Space |
 | User Questions | `/users/questions` | Questions a user asked, with answer and follower counts |

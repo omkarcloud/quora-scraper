@@ -1,12 +1,13 @@
-"""The 20 Quora endpoints. Every path is served with and without the `/quora`
+"""The 21 Quora endpoints. Every path is served with and without the `/quora`
 prefix, so code generated against the hosted API on RapidAPI (paths like
 /questions/answers) runs unchanged against this server.
 
 Params are validated by the marshmallow schemas in quora/schemas.py (ONE param
 per input: `question` takes a question ID, URL slug or quora.com link; `answer`
 an answer ID or permalink; `user` a user ID, profile name or profile link;
-`topic` a topic ID, slug or link; `space` a Space ID, subdomain or link; `post`
-a post ID or link); unknown params are rejected."""
+`query` (on /users/search) a person's name; `topic` a topic ID, slug or link;
+`space` a Space ID, subdomain or link; `post` a post ID or link); unknown
+params are rejected."""
 import json
 from urllib.parse import urlencode
 
@@ -108,6 +109,7 @@ ENDPOINTS = [
     ("/answers/comments", schemas.AnswerPageSchema, api.answer_comments, True),
     ("/answers/upvoters", schemas.AnswerPageSchema, api.answer_upvoters, True),
     ("/users/details", schemas.UserSchema, api.user_details, False),
+    ("/users/search", schemas.UserSearchSchema, api.users_search, True),
     ("/users/answers", schemas.UserAnswersSchema, api.user_answers, True),
     ("/users/posts", schemas.UserPageSchema, api.user_posts, True),
     ("/users/questions", schemas.UserPageSchema, api.user_questions, True),
