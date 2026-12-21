@@ -20,6 +20,9 @@ FOLLOWERS_CACHE = timedelta(hours=12)
 ANSWER_CACHE = timedelta(hours=6)
 # The profile record (also the uid behind a profile name).
 USER_CACHE = timedelta(hours=12)
+# A page of people search: the profiles behind 10 name slots (new accounts
+# land at the end, so early pages change only when someone renames).
+USERS_SEARCH_CACHE = timedelta(hours=12)
 # A user's answers / posts / questions / following lists.
 USER_LISTS_CACHE = timedelta(hours=6)
 # The topic record: name, followers, top writers (a weekly leaderboard).

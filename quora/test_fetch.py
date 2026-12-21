@@ -21,8 +21,9 @@ CHALLENGE = "<html><title>Just a moment...</title><div id='cf-chl'></div></html>
 
 
 class Resp:
-    def __init__(self, status=200, text="", url="https://www.quora.com/x"):
+    def __init__(self, status=200, text="", url="https://www.quora.com/x", headers=None):
         self.status_code, self.text, self.url = status, text, url
+        self.headers = headers or {}
 
 
 class FakeCurl:
@@ -104,3 +105,65 @@ def test_cursor_walk_runs_on_one_session(pool):
     data, complete = fetch.graphql_walk(OP, variables_for, 2)
     assert data == {"c": "b"} and complete and len(pool.minted) == 1
     assert len(pool.minted[0].curl.calls) == 3
+
+
+# ---- people search: the profile URL-name slots -------------------------------------
+
+PROFILE_HTML = ('<html><title>Adam D&#039;Angelo - Quora</title><script>window.ansFrontendGlobals = '
+                '{"formkey": "abc123", "windowId": "w1"}</script></html>')
+
+
+def _moved(location):
+    return Resp(status=301, headers={"location": location})
+
+
+def _same_as(name):
+    from quora import refs
+    return lambda url_name: refs.name_key(refs.strip_slot(url_name)) == refs.name_key(name)
+
+
+def test_profile_slot_outcomes(pool):
+    """One pooled session serves every slot: a profile page; a case fix and
+    an old spelling followed to the profile; a rename reported, never
+    fetched; a redirect to a question / topic and a 404 are empty slots."""
+    pool.script([
+        Resp(text=PROFILE_HTML),
+        _moved("https://www.quora.com/profile/Adam-DAngelo"), Resp(text=PROFILE_HTML),
+        _moved("https://www.quora.com/profile/RP-913"),
+        _moved("https://www.quora.com/Adam-DAngelo-77"),
+        _moved("https://www.quora.com/topic/Adam-DAngelo"),
+        Resp(status=404, text="<html><title>Error</title></html>"),
+    ])
+    same = _same_as("Adam-DAngelo")
+    assert fetch.fetch_profile_slot("Adam-DAngelo", same) == ("profile", "Adam-DAngelo", PROFILE_HTML)
+    assert fetch.fetch_profile_slot("Adam-D-Angelo", same) == ("profile", "Adam-DAngelo", PROFILE_HTML)
+    assert fetch.fetch_profile_slot("Adam-DAngelo-3", same) == ("renamed", "RP-913", None)
+    assert fetch.fetch_profile_slot("Adam-DAngelo-77", same) is None
+    assert fetch.fetch_profile_slot("Adam-DAngelo-78", same) is None
+    assert fetch.fetch_profile_slot("Adam-DAngelo-4000", same) is None
+    assert len(pool.minted) == 1
+    urls = [c[1] for c in pool.minted[0].curl.calls]
+    assert urls[:3] == ["https://www.quora.com/profile/Adam-DAngelo", "https://www.quora.com/profile/Adam-D-Angelo",
+                        "https://www.quora.com/profile/Adam-DAngelo"]
+    assert len(urls) == 7   # the rename and the empty slots cost one redirect each
+
+
+def test_profile_slot_quotes_non_ascii_names(pool):
+    pool.script([Resp(text=PROFILE_HTML)])
+    fetch.fetch_profile_slot("José-García", _same_as("José-García"))
+    assert pool.minted[0].curl.calls[0][1] == "https://www.quora.com/profile/Jos%C3%A9-Garc%C3%ADa"
+
+
+def test_profile_slot_block_raises(pool):
+    """A slot that stays challenged is a failure (the endpoint answers 502),
+    never an empty slot."""
+    pool.script([Resp(status=403, text=CHALLENGE), Resp(status=403, text=CHALLENGE)])
+    with pytest.raises(fetch.QuoraBlocked):
+        fetch.fetch_profile_slot("John-Smith", _same_as("John-Smith"))
+    assert pool.minted[0].dead
+
+
+def test_profile_slot_upstream_5xx_raises(pool):
+    pool.script([Resp(status=502, text="bad gateway")])
+    with pytest.raises(fetch.QuoraUpstreamError):
+        fetch.fetch_profile_slot("John-Smith", _same_as("John-Smith"))

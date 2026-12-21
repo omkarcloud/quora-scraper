@@ -22,8 +22,12 @@ Two upstream surfaces (researched 2026-11-03):
              Quora-Window-Id read from any page on the same session (the
              session's m-b cookies are the identity). Open logged out for
              every operation this package uses; the site's own search
-             (SearchResultsListQuery -> searchConnection null) and typeahead
-             are login-only and not served. Operations with @defer / @stream
+             (SearchResultsListQuery -> searchConnection null) and every
+             typeahead `searchQuery` op (SiteSearchBarQuery,
+             SearchByAuthorSelectorQuery, LookupBarSearchQuery, ...: "Server
+             Error") are login-only (re-checked 2026-12-21) and not served.
+             People search by name reads the profile URL-name slots instead
+             (fetch_profile_slot; refs.name_slug). Operations with @defer / @stream
              answer multipart/mixed; _multipart_data merges the parts back
              into one data tree (path + label semantics of Relay).
 
@@ -59,6 +63,7 @@ import re
 import sys
 import threading
 import time
+from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -66,7 +71,7 @@ import config
 import egress
 import identity_pool
 from scraper_errors import BadRequest, Blocked, NotFound, UpstreamError
-from quora.refs import OPS, SITE, SITE_HOST
+from quora.refs import OPS, SITE, SITE_HOST, profile_name_of
 from scraper_utils.pages import page_title
 
 # The generic "chrome" alias maps to a build Cloudflare refuses on some pod
@@ -303,6 +308,53 @@ def fetch_page(url, label, not_found_on_home=False):
             raise QuoraUpstreamError(f"unexpected page for {label}: {page_title(text)[:80]!r}")
         _remember_identity(sess, text)
         return text
+    return _retrying(lambda: _on_session(once))
+
+
+PROFILE_HOPS = 3   # /profile/<name> redirects followed: a case fix, then an old spelling
+
+
+def fetch_profile_slot(slug, same_name):
+    """GET /profile/<slug> WITHOUT following redirects (a slot that holds no
+    profile is a ~1 KB redirect instead of the page it points at) ->
+
+      ("profile", url_name, html)   a profile lives at the slot
+      ("renamed", url_name, None)   the slot's owner now goes by another
+                                    name (a 301 to a /profile/ link whose
+                                    name fails `same_name(url_name)`)
+      None                          no profile: 404, Quora's Error page, or
+                                    a 301 to a question / topic / homepage
+
+    A redirect to a /profile/ link whose name passes `same_name` (a case
+    fix, an old spelling of the same name) is followed, up to PROFILE_HOPS.
+    Blocks and transport failures raise like fetch_page (retried on fresh
+    exits first)."""
+    label = f"profile {slug}"
+
+    def once(sess):
+        current = slug
+        for _ in range(PROFILE_HOPS):
+            url = f"{SITE}/profile/{quote(current, safe='-._')}"
+            resp = _request(sess, "get", url, label, headers=PAGE_HEADERS, timeout=PAGE_TIMEOUT,
+                            allow_redirects=False)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                target = profile_name_of((resp.headers or {}).get("location"))
+                if target is None:
+                    return None
+                if not same_name(target):
+                    return ("renamed", target, None)
+                current = target
+                continue
+            if resp.status_code == 404:
+                return None
+            text = _classify(resp, label)
+            if is_error_page(text):
+                return None
+            if "ansFrontendGlobals" not in text:
+                raise QuoraUpstreamError(f"unexpected page for {label}: {page_title(text)[:80]!r}")
+            _remember_identity(sess, text)
+            return ("profile", current, text)
+        return None
     return _retrying(lambda: _on_session(once))
 
 

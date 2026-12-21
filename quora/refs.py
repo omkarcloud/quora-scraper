@@ -33,6 +33,7 @@ separate content networks and are not served: a link on one is refused
 with a message rather than silently read as www.
 """
 import re
+import unicodedata
 from urllib.parse import unquote, urlparse
 
 SITE = "https://www.quora.com"
@@ -165,6 +166,66 @@ def resolve_user(value):
         return Ref(value, "name")
     raise ValueError("Must be a Quora user id (335), a profile name (Adam-DAngelo) "
                      "or a profile link (https://www.quora.com/profile/Adam-DAngelo).")
+
+
+# ---- people search (by name) ---------------------------------------------------
+# Quora gives every profile a URL name built from the display name: the
+# first "Priya Raman" is /profile/Priya-Raman, the next ones
+# /profile/Priya-Raman-1, -2, -3, ... in sign-up order (seen 2026-12-21 up
+# to John-Smith-16000). Case does not matter (john-smith 301s to
+# John-Smith); punctuation is dropped (Adam D'Angelo -> Adam-DAngelo). A
+# slot whose owner later changed their name 301s to the new URL name
+# (Priya-Raman-3 -> RP-913); an old spelling of the same name 301s to the
+# current one (Adam-D-Angelo -> Adam-DAngelo).
+
+_SLOT_SUFFIX_RE = re.compile(r"-[0-9]+$")
+
+
+def _name_chars(word):
+    """The letters, marks (Devanagari vowel signs) and digits of a word."""
+    return "".join(ch for ch in word if unicodedata.category(ch)[0] in "LMN")
+
+
+def name_slug(value):
+    """A person's name -> the URL name of the first profile with that name
+    ("priya  raman" -> "Priya-Raman", "Adam D'Angelo" -> "Adam-DAngelo",
+    "José García" -> "José-García"). Raises ValueError on a query with no
+    letters or digits."""
+    words = []
+    for word in re.split(r"[\s\-_/]+", (value or "").strip()):
+        letters = _name_chars(word)
+        if letters:
+            words.append(letters[0].upper() + letters[1:])
+    if not words:
+        raise ValueError("Must be a person's name (John Smith).")
+    return "-".join(words)
+
+
+def name_key(slug):
+    """The comparison form of a URL name: lower case, letters and digits only."""
+    return _name_chars(slug or "").lower()
+
+
+def slot_slug(base, index):
+    """The URL name of slot `index` of a name: 0 -> base, n -> base-n."""
+    return base if index == 0 else f"{base}-{index}"
+
+
+def strip_slot(slug):
+    """'Priya-Raman-12' -> 'Priya-Raman' (the name without its slot number)."""
+    return _SLOT_SUFFIX_RE.sub("", slug or "")
+
+
+def profile_name_of(link):
+    """The URL name of a /profile/<Name> link or path (a redirect target),
+    else None (a question, topic or the homepage)."""
+    if not link:
+        return None
+    path = unquote(urlparse(link).path or "")
+    segments = [s for s in path.split("/") if s]
+    if len(segments) >= 2 and segments[0] == "profile":
+        return segments[1]
+    return None
 
 
 # ---- topics ------------------------------------------------------------------

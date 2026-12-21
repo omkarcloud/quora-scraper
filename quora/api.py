@@ -21,9 +21,10 @@ import base64
 from urllib.parse import quote
 
 from cache import cached_call
+from scraper_utils import fanout
 from quora import cache_config as ttl
-from quora import parsers
-from quora.fetch import QuoraNotFound, fetch_page, graphql, graphql_walk
+from quora import parsers, refs
+from quora.fetch import QuoraNotFound, QuoraUpstreamError, fetch_page, fetch_profile_slot, graphql, graphql_walk
 from quora.refs import SITE, Ref, space_link
 
 LIST_PAGE_SIZE = 20   # items per upstream call on the offset-cursor lists
@@ -33,6 +34,7 @@ LIST_PAGE_SIZE = 20   # items per upstream call on the offset-cursor lists
 # following lists). Paging those by 20 would skip items 10-19 of every page.
 PEOPLE_PAGE_SIZE = 10
 FEED_PAGE_SIZE = 10   # bundles per hop on the multifeed lists (one story each)
+SEARCH_PAGE_SIZE = 10   # name slots per users/search page, read in parallel
 
 
 def _after(page, size=LIST_PAGE_SIZE):
@@ -294,6 +296,58 @@ def user_details(user):
     """The public profile: name, credentials, bio, follower / content counts,
     expertise topics, spaces, top-writer years."""
     return _user(user)
+
+
+# ---- people search (by name) ---------------------------------------------------
+# Quora's own search (SearchResultsListQuery, the typeahead) is login-only,
+# so people are found through the URL names Quora gives profiles: page N
+# reads slots (N-1)*10 .. N*10-1 of the name (refs.name_slug; slot 0 is
+# /profile/<Name>, slot n /profile/<Name>-n) in parallel, one plain page
+# GET each. Every row is the full profile record users/details returns.
+
+def _profile_row(slot):
+    kind, url_name, html = slot
+    data = parsers.merged_inline_data(html, "UserProfilePageLoadableQuery")
+    record = parsers.parse_user((data or {}).get("user"))
+    if record is None or not record.get("id"):
+        # A 200 at /profile/<name> that is not a profile is a page shape
+        # this parser no longer knows: a failure, never a silent miss.
+        raise QuoraUpstreamError(f"profile page {url_name} carried no profile")
+    return {"username": url_name, **record}
+
+
+def _users_search(query, page):
+    base = refs.name_slug(query)
+    key = refs.name_key(base)
+
+    def same_name(url_name):
+        # The name itself (a case fix of slot 0, whose name may end in a
+        # number: "Agent 47" -> Agent-47) or one of its numbered slots.
+        return key in (refs.name_key(url_name), refs.name_key(refs.strip_slot(url_name)))
+
+    start = (page - 1) * SEARCH_PAGE_SIZE
+    slugs = [refs.slot_slug(base, i) for i in range(start, start + SEARCH_PAGE_SIZE)]
+    slots = fanout.per_call([lambda s=s: fetch_profile_slot(s, same_name) for s in slugs], SEARCH_PAGE_SIZE)
+    results, seen = [], set()
+    for slot in slots:
+        if not slot or slot[0] != "profile":
+            continue
+        row = _profile_row(slot)
+        if row["id"] in seen:   # an old spelling redirected to a profile already listed
+            continue
+        seen.add(row["id"])
+        results.append(row)
+    # Slots fill in sign-up order with a few holes (deleted accounts 404,
+    # renamed ones redirect away): the list goes on while a page still has
+    # a used slot.
+    has_next = any(slots)
+    return _paged(results, has_next, page, SEARCH_PAGE_SIZE, query=query, profile_name=base)
+
+
+def users_search(**data):
+    """Quora profiles whose name is `query`, oldest account first, 10 slots
+    a page; each row is the full public profile."""
+    return cached_call("quora.users_search", data, _users_search, ttl.USERS_SEARCH_CACHE)
 
 
 def _user_answers(user, sort, page):

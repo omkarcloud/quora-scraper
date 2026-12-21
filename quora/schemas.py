@@ -9,6 +9,7 @@ ONE param per input (tripadvisor QueryOrIdField convention, never a sibling
     answer     a numeric aid OR an answer permalink
                (https://www.quora.com/<slug>/answer/<Name>)
     user       a numeric uid, a profile name (Adam-DAngelo) OR a profile link
+    query      users/search: a person's name (John Smith)
     topic      a numeric tid, a topic slug (Machine-Learning) OR a topic link
     space      a numeric Space id, a subdomain (humanity) OR the Space link
     post       a numeric pid OR a post link (https://<space>.quora.com/<slug>,
@@ -17,7 +18,10 @@ ONE param per input (tripadvisor QueryOrIdField convention, never a sibling
 Lists take `page` (1-based). The upstream lists are cursor-paged with no
 totals, so responses carry has_next instead of a page count.
 """
-from schema_fields import BaseSchema, ChoiceField, PageField, RefField
+from marshmallow import ValidationError, validates
+
+from schema_fields import BaseSchema, ChoiceField, PageField, QueryField, RefField
+
 from quora import refs
 
 # Answer / follower / comment lists: Quora's cursors are plain offsets, so a
@@ -26,6 +30,9 @@ from quora import refs
 # session — capped lower.
 MAX_LIST_PAGE = 200
 MAX_FEED_PAGE = 10
+# People search: 10 name slots a page; the commonest names run past 16,000
+# slots (John-Smith-16000, 2026-12-21).
+MAX_SEARCH_PAGE = 2000
 
 
 class QuestionRefField(RefField):
@@ -96,6 +103,20 @@ class AnswerPageSchema(BaseSchema):
 
 class UserSchema(BaseSchema):
     user = UserRefField(metadata=_USER)
+
+
+class UserSearchSchema(BaseSchema):
+    query = QueryField(max_length=100, metadata={
+        "description": "the person's name as Quora shows it (John Smith, Adam D'Angelo); "
+                       "matched exactly, case and punctuation ignored"})
+    page = _page(MAX_SEARCH_PAGE, "profiles")
+
+    @validates("query")
+    def _has_letters(self, value, **kwargs):
+        try:
+            refs.name_slug(value)
+        except ValueError as e:
+            raise ValidationError(str(e))
 
 
 class UserPageSchema(BaseSchema):

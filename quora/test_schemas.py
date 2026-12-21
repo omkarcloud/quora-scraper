@@ -112,3 +112,17 @@ def test_every_field_is_documented():
         if isinstance(cls, type) and issubclass(cls, schemas.BaseSchema) and cls is not schemas.BaseSchema:
             for field_name, field in cls().fields.items():
                 assert field.metadata.get("description"), f"{name}.{field_name} has no description"
+
+
+def test_user_search_schema():
+    assert _load(schemas.UserSearchSchema, {"query": "  john   smith "}) == {"query": "john smith", "page": 1}
+    assert _load(schemas.UserSearchSchema, {"query": "Adam D'Angelo", "page": "4"})["page"] == 4
+
+
+@pytest.mark.parametrize("data", [{}, {"query": ""}, {"query": "!!!"}, {"query": "a" * 101},
+                                  {"query": "john smith", "page": "0"},
+                                  {"query": "john smith", "page": str(schemas.MAX_SEARCH_PAGE + 1)},
+                                  {"query": "john smith", "user": "335"}])
+def test_user_search_schema_rejects(data):
+    with pytest.raises(ValidationError):
+        _load(schemas.UserSearchSchema, data)
